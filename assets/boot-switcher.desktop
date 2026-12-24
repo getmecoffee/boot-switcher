@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Boot Switcher
+Comment=Reboot into another OS via UEFI BootNext
+Exec=boot-switcher
+Icon=system-reboot
+Terminal=false
+Categories=Utility;System;
