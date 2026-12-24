@@ -166,7 +166,9 @@ extern "system" {
         lp_caption: *const c_wchar,
         u_type: u32,
     ) -> i32;
+    fn DefWindowProcW(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT;
     fn GetModuleHandleW(lp_module_name: *const c_wchar) -> HMODULE;
+    fn GetLastError() -> u32;
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -188,7 +190,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, _w_param: WPARAM, l_par
             PostQuitMessage(0);
             0
         }
-        _ => 0, // no default proc needed: hidden window receives nothing else
+        _ => unsafe { DefWindowProcW(hwnd, msg, _w_param, l_param) },
     }
 }
 
@@ -271,7 +273,9 @@ fn ensure_elevated() -> Result<(), String> {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--elevated") {
-        return Err("SE_SYSTEM_ENVIRONMENT privilege still unavailable as administrator".into());
+        // UAC was accepted; show the tray even if the privilege probe
+        // failed — reboot_to() re-checks and reports on pick.
+        return Ok(());
     }
     // Relaunch elevated, then exit; the child owns the tray.
     let exe = std::env::current_exe().map_err(|e| format!("locating own executable: {e}"))?;
@@ -345,7 +349,10 @@ pub fn run() -> Result<(), String> {
             }
             tip
         };
-        Shell_NotifyIconW(NIM_ADD, &mut nid);
+        if unsafe { Shell_NotifyIconW(NIM_ADD, &mut nid) } == 0 {
+            let err = unsafe { GetLastError() };
+            return Err(format!("Shell_NotifyIcon(NIM_ADD) failed, Win32 error {err}"));
+        }
         let mut msg = MSG {
             hwnd: ptr::null_mut(),
             message: 0,

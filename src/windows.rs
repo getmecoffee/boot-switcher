@@ -94,7 +94,7 @@ pub fn enable_system_environment_privilege() -> bool {
         return false;
     }
     let ok = (|| {
-        for name in ["SE_SYSTEM_ENVIRONMENT_NAME", "SeSystemEnvironmentPrivilege"] {
+        for name in ["SeSystemEnvironmentPrivilege"] {
             let mut luid = LUID {
                 low_part: 0,
                 high_part: 0,

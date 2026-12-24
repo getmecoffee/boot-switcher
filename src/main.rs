@@ -73,6 +73,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result: Result<(), String> = (|| match args.first().map(String::as_str) {
         None | Some("tray") => Current::run_tray(),
+        // Elevated relaunch from the Windows tray (ShellExecuteW runas).
+        #[cfg(windows)]
+        Some("--elevated") => Current::run_tray(),
         Some("list") => print_list(),
         Some("reboot-to") => {
             let id_str = args.get(1).ok_or_else(|| {
