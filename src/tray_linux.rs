@@ -99,10 +99,32 @@ impl Tray for BootTray {
 pub fn run() -> Result<(), String> {
     let entries = crate::linux::LinuxBackend::list_entries()
         .map_err(|e| format!("cannot list EFI entries: {e}"))?;
-    let handle = BootTray { entries }
-        .spawn()
-        .map_err(|e| format!("starting tray (need a desktop session / D-Bus): {e}"))?;
-    let _ = handle;
+    // At login the StatusNotifierWatcher (GNOME Shell) registers a few
+    // seconds after autostart entries fire, and ksni::spawn() errors
+    // immediately instead of waiting. Retry for up to 2 minutes so a
+    // login-time launch survives the race instead of exiting silently.
+    let mut last_err = String::new();
+    let mut spawned = false;
+    for attempt in 1..=60 {
+        match (BootTray { entries: entries.clone() }).spawn() {
+            Ok(handle) => {
+                let _ = handle;
+                spawned = true;
+                break;
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt < 60 {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            }
+        }
+    }
+    if !spawned {
+        return Err(format!(
+            "starting tray (need a desktop session / D-Bus): {last_err} (gave up after 2 min waiting for StatusNotifierWatcher)"
+        ));
+    }
     // Park forever; menu callbacks run on the ksni service threads.
     loop {
         std::thread::park();
