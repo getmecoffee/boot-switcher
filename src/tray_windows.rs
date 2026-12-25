@@ -51,6 +51,7 @@ const TPM_RETURNCMD: u32 = 0x0100;
 const IDI_APPLICATION: i32 = 32512;
 const IMAGE_ICON: u32 = 1;
 const LR_DEFAULTCOLOR: u32 = 0;
+const LR_SHARED: u32 = 0x8000;
 const SW_SHOWNORMAL: i32 = 1;
 const MB_OK: u32 = 0x0;
 const MB_ICONERROR: u32 = 0x10;
@@ -133,6 +134,7 @@ extern "system" {
     fn GetMessageW(lp_msg: *mut MSG, h_wnd: HWND, w_msg_filter_min: u32, w_msg_filter_max: u32) -> i32;
     fn TranslateMessage(lp_msg: *const MSG) -> BOOL;
     fn DispatchMessageW(lp_msg: *const MSG) -> LRESULT;
+    fn LoadIconW(h_instance: HINSTANCE, lp_icon_name: *const c_void) -> HICON;
     fn LoadImageW(
         h_instance: HINSTANCE,
         lp_image_name: *const c_void,
@@ -198,7 +200,34 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, _w_param: WPARAM, l_par
 }
 
 fn show_menu(hwnd: HWND) {
-    let entries = crate::windows::WindowsBackend::list_entries().unwrap_or_default();
+    let entries = match crate::windows::WindowsBackend::list_entries() {
+        Ok(e) => e,
+        Err(err) => {
+            diag_log(&format!("list_entries failed: {err}"));
+            let menu = unsafe { CreatePopupMenu() };
+            if !menu.is_null() {
+                let label = wide(&format!("Error: {}", err.lines().next().unwrap_or(&err)));
+                unsafe { AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, label.as_ptr()) };
+                unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null()) };
+                let quit = wide("Quit");
+                unsafe { AppendMenuW(menu, MF_STRING, QUIT_ID as usize, quit.as_ptr()) };
+                unsafe {
+                    SetForegroundWindow(hwnd);
+                    let mut pt = POINT { x: 0, y: 0 };
+                    GetCursorPos(&mut pt);
+                    let rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    let cmd = TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, &rect);
+                    if cmd == QUIT_ID {
+                        let mut nid = nid_for(hwnd);
+                        Shell_NotifyIconW(NIM_DELETE, &mut nid);
+                        DestroyWindow(hwnd);
+                    }
+                }
+            }
+            return;
+        }
+    };
+    diag_log(&format!("menu opened: {} entries", entries.len()));
     let current = crate::windows::WindowsBackend::current_boot();
     let menu = unsafe { CreatePopupMenu() };
     if menu.is_null() {
@@ -244,7 +273,7 @@ fn nid_for(hwnd: HWND) -> NOTIFYICONDATAW {
         u_id: TRAY_ID,
         u_flags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         u_callback_message: WM_TRAYICON,
-        h_icon: unsafe { LoadImageW(ptr::null_mut(), IDI_APPLICATION as *const c_void, IMAGE_ICON, 0, 0, LR_DEFAULTCOLOR) },
+        h_icon: load_app_icon().unwrap_or(ptr::null_mut()),
         sz_tip: [0; 128],
         dw_state: 0,
         dw_state_mask: 0,
@@ -267,6 +296,38 @@ fn error_box(text: &str) {
     let t = wide(text);
     let c = wide("Boot switcher");
     unsafe { MessageBoxW(ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+/// Best-effort diagnostic log next to the exe's data dir, so a Windows tray
+/// failure reports *why* instead of just "no icon". Ignores all I/O errors.
+fn diag_log(msg: &str) {
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("TEMP"))
+        .map(|d| std::path::PathBuf::from(d).join("boot-switcher"))
+        .unwrap_or_else(|| std::env::temp_dir().join("boot-switcher"));
+    let _ = std::fs::create_dir_all(&dir);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true).append(true).open(dir.join("debug.log"))
+    {
+        use std::io::Write;
+        let _ = writeln!(f, "[{secs}] {msg}");
+    }
+}
+
+/// Load the system application icon. `LoadImageW` on a system icon *requires*
+/// LR_SHARED (MS docs) or it returns NULL, which left the tray icon-less.
+/// Fall back to LoadIconW before giving up.
+fn load_app_icon() -> Option<HICON> {
+    unsafe {
+        let h = LoadImageW(ptr::null_mut(), IDI_APPLICATION as *const c_void, IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTCOLOR);
+        if !h.is_null() { return Some(h); }
+        let h2 = LoadIconW(ptr::null_mut(), IDI_APPLICATION as *const c_void);
+        if !h2.is_null() { Some(h2) } else { None }
+    }
 }
 
 fn ensure_elevated() -> Result<(), String> {
@@ -359,10 +420,14 @@ fn run_impl() -> Result<(), String> {
             }
             tip
         };
+        if nid.h_icon.is_null() {
+            return Err("could not load the tray icon (LoadImageW/LoadIconW both returned NULL)".into());
+        }
         if unsafe { Shell_NotifyIconW(NIM_ADD, &mut nid) } == 0 {
             let err = unsafe { GetLastError() };
             return Err(format!("Shell_NotifyIcon(NIM_ADD) failed, Win32 error {err}"));
         }
+        diag_log("tray started (NIM_ADD ok)");
         let mut msg = MSG {
             hwnd: ptr::null_mut(),
             message: 0,

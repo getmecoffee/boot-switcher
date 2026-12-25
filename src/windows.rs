@@ -17,6 +17,12 @@ use std::ptr;
 use crate::backend::Backend;
 use crate::efi::{self, BootEntry};
 
+/// EFI_GLOBAL_VARIABLE_GUID, in the braced form `Get/SetFirmwareEnvironmentVariableW`
+/// require: MS docs specify "{ xxxxxxxx-... }"; the bare form fails lookups, which
+/// made every Windows `list_entries` come back empty. (Linux never uses this: it
+/// uses the lowercase unbraced form as an efivars filename suffix.)
+const EFI_GLOBAL_GUID: &str = "{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}";
+
 type BOOL = i32;
 type DWORD = u32;
 type HANDLE = *mut c_void;
@@ -125,8 +131,11 @@ pub fn enable_system_environment_privilege() -> bool {
 }
 
 fn get_var(name: &str) -> Result<Vec<u8>, String> {
+    // Reading firmware variables requires SE_SYSTEM_ENVIRONMENT too, not just
+    // writing. Enabling is idempotent and harmless if the token lacks it.
+    let _ = enable_system_environment_privilege();
     let name_w = wide(name);
-    let guid_w = wide(efi::GLOBAL_GUID);
+    let guid_w = wide(EFI_GLOBAL_GUID);
     let mut buf = vec![0u8; 1024];
     let mut n = unsafe {
         GetFirmwareEnvironmentVariableW(name_w.as_ptr(), guid_w.as_ptr(), buf.as_mut_ptr(), buf.len() as DWORD)
@@ -154,7 +163,7 @@ fn set_var(name: &str, value: &[u8]) -> Result<(), String> {
         );
     }
     let name_w = wide(name);
-    let guid_w = wide(efi::GLOBAL_GUID);
+    let guid_w = wide(EFI_GLOBAL_GUID);
     let ok = unsafe {
         SetFirmwareEnvironmentVariableW(
             name_w.as_ptr(),
