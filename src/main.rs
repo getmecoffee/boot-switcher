@@ -24,6 +24,7 @@ fn print_usage() {
     println!("  boot-switcher                 run the tray app (default)");
     println!("  boot-switcher tray            run the tray app");
     println!("  boot-switcher list            list bootable OS entries");
+    println!("  boot-switcher status          diagnose: elevation, current boot, entries");
     println!("  boot-switcher reboot-to <ID>  arm BootNext=<ID> and reboot");
     println!("                                --no-reboot  arm only, do not reboot");
     println!("                                --dry-run    print what would happen");
@@ -69,6 +70,39 @@ fn print_list() -> Result<(), String> {
     Ok(())
 }
 
+fn print_status() -> Result<(), String> {
+    println!("boot-switcher {}", env!("CARGO_PKG_VERSION"));
+    #[cfg(windows)]
+    println!(
+        "SeSystemEnvironmentPrivilege: {}",
+        if windows::enable_system_environment_privilege() {
+            "available (elevated)"
+        } else {
+            "NOT available (run as administrator)"
+        }
+    );
+    match Current::current_boot() {
+        Some(id) => println!("BootCurrent: {}", efi::format_id(id)),
+        None => println!("BootCurrent: (unreadable)"),
+    }
+    match Current::list_entries() {
+        Ok(entries) if entries.is_empty() => println!("Entries: none found"),
+        Ok(entries) => {
+            println!("Entries: {} found", entries.len());
+            for e in &entries {
+                println!(
+                    "  {}  {}  {}",
+                    efi::format_id(e.id),
+                    e.description,
+                    e.path.as_deref().unwrap_or("(no loader path)")
+                );
+            }
+        }
+        Err(e) => println!("Entries: FAILED to read ({e})"),
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result: Result<(), String> = (|| match args.first().map(String::as_str) {
@@ -77,6 +111,7 @@ fn main() {
         #[cfg(windows)]
         Some("--elevated") => Current::run_tray(),
         Some("list") => print_list(),
+        Some("status") => print_status(),
         Some("reboot-to") => {
             let id_str = args.get(1).ok_or_else(|| {
                 "reboot-to requires a boot entry ID, e.g. `boot-switcher reboot-to <ID>`".to_string()

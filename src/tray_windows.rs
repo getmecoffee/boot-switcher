@@ -28,6 +28,9 @@ type HMODULE = *mut c_void;
 
 type WNDPROC = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
+const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
+const MF_DISABLED: u32 = 0x1;
+const MF_GRAYED: u32 = 0x2;
 const WM_DESTROY: u32 = 0x0002;
 const WM_TRAYICON: u32 = 0x8001;
 const WM_LBUTTONUP: u32 = 0x0202;
@@ -201,12 +204,12 @@ fn show_menu(hwnd: HWND) {
     if menu.is_null() {
         return;
     }
+    let labels = disambiguate(&entries);
     if entries.is_empty() {
         let label = wide("No OS entries found");
-        unsafe { AppendMenuW(menu, MF_STRING, 0, label.as_ptr()) };
+        unsafe { AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, label.as_ptr()) };
     }
     for (i, entry) in entries.iter().enumerate() {
-        let labels = disambiguate(&entries);
         let mark = if current == Some(entry.id) { "✓ " } else { "" };
         let label = wide(&format!("{}{}", mark, labels[i]));
         unsafe { AppendMenuW(menu, MF_STRING, (i + 1) as usize, label.as_ptr()) };
@@ -221,15 +224,13 @@ fn show_menu(hwnd: HWND) {
         let rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         let cmd = TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, &rect);
         match cmd {
-            1..=i32::MAX => {
-                if cmd as usize <= entries.len() {
-                    reboot_to(entries[cmd as usize - 1].id);
-                }
-            }
             QUIT_ID => {
                 let mut nid = nid_for(hwnd);
                 Shell_NotifyIconW(NIM_DELETE, &mut nid);
                 DestroyWindow(hwnd);
+            }
+            1..=i32::MAX if (cmd as usize) <= entries.len() => {
+                reboot_to(entries[cmd as usize - 1].id);
             }
             _ => {}
         }
@@ -295,13 +296,22 @@ fn ensure_elevated() -> Result<(), String> {
     if (rc as isize) > 32 {
         std::process::exit(0);
     }
-    Err("relaunching as administrator was cancelled".into())
+    Err(format!("relaunching as administrator failed (ShellExecuteW returned {})", rc as isize))
 }
 
 pub fn run() -> Result<(), String> {
-    if let Err(e) = ensure_elevated() {
-        error_box(&format!("{e}\n\nBootNext writes require an administrator token."));
+    // A double-clicked exe has no console: stderr is invisible, so surface
+    // every startup failure as a message box before returning it.
+    if let Err(e) = run_impl() {
+        error_box(&e);
         return Err(e);
+    }
+    Ok(())
+}
+
+fn run_impl() -> Result<(), String> {
+    if let Err(e) = ensure_elevated() {
+        return Err(format!("{e}\n\nBootNext writes require an administrator token."));
     }
     unsafe {
         let h_instance = GetModuleHandleW(ptr::null());
@@ -318,8 +328,8 @@ pub fn run() -> Result<(), String> {
             lpsz_menu_name: ptr::null(),
             lpsz_class_name: class_name.as_ptr(),
         };
-        if RegisterClassW(&wc) == 0 {
-            return Err("RegisterClassW failed".into());
+        if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+            return Err(format!("RegisterClassW failed, Win32 error {}", GetLastError()));
         }
         let title = wide("Boot switcher");
         let hwnd = CreateWindowExW(
@@ -337,7 +347,7 @@ pub fn run() -> Result<(), String> {
             ptr::null(),
         );
         if hwnd.is_null() {
-            return Err("CreateWindowExW failed".into());
+            return Err(format!("CreateWindowExW failed, Win32 error {}", GetLastError()));
         }
         let mut nid = nid_for(hwnd);
         nid.sz_tip = {
