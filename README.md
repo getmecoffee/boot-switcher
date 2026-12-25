@@ -24,10 +24,37 @@ Requires a glibc Linux with a D-Bus desktop session for the tray;
 root, so an unprivileged run re-executes itself via `pkexec` (one polkit
 prompt per switch). `systemctl reboot` is used to reboot.
 
-**Windows** — drop `boot-switcher.exe` anywhere and double-click it.
-Firmware writes need an elevated token, so the app relaunches itself with
-`runas` (UAC prompt) if it is not already elevated. Pin the tray icon to
-the taskbar/startup folder if you want it at logon.
+**Windows** — drop `boot-switcher-windows-x86_64.exe` anywhere and
+double-click it. Firmware writes need an elevated token, so the app
+relaunches itself with `runas` (UAC prompt) if it is not already
+elevated. For logon autostart, see [Autostart](#autostart) below.
+
+## Autostart
+
+**Linux** — with the binary on `PATH` (e.g. `~/.local/bin/boot-switcher`):
+
+```sh
+cp assets/boot-switcher.desktop ~/.config/autostart/
+```
+
+The shipped `.desktop` file calls `boot-switcher` by name; edit its
+`Exec=` line to an absolute path if you install the binary elsewhere.
+The tray runs unprivileged — only a switch prompts via `pkexec`.
+
+**Windows** — run the installer from an elevated PowerShell, from the
+folder containing both the script and the exe:
+
+```powershell
+.\Install-BootSwitcher.ps1
+```
+
+It registers a Scheduled Task (`Boot Switcher`) that starts the exe
+elevated at logon, so there is no UAC prompt every boot. Use
+`-ExePath <path>` if the exe lives elsewhere, and
+`-Uninstall` to remove the task. The simpler alternative — copying the
+exe into `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` —
+works too, but shows a UAC prompt at every logon because the first
+launch is not elevated.
 
 ## Usage
 
