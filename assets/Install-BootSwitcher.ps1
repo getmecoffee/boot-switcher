@@ -27,6 +27,7 @@ param(
     [switch]$Uninstall
 )
 
+$ErrorActionPreference = 'Stop'
 $TaskName = 'Boot Switcher'
 
 # Scheduled Tasks with /rl highest must be created from an elevated session.
@@ -51,7 +52,8 @@ if ($Uninstall) {
 if (-not $ExePath) {
     $candidates = @(
         (Join-Path $PSScriptRoot 'boot-switcher-windows-x86_64.exe'),
-        (Join-Path (Get-Location) 'boot-switcher-windows-x86_64.exe')
+        (Join-Path (Get-Location) 'boot-switcher-windows-x86_64.exe'),
+        (Join-Path $env:USERPROFILE 'Downloads\boot-switcher-windows-x86_64.exe')
     )
     $ExePath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
@@ -65,9 +67,13 @@ if ($PSCmdlet.ShouldProcess($ExePath, "Register scheduled task '$TaskName' (elev
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
     $action = New-ScheduledTaskAction -Execute $ExePath
-    $trigger = New-ScheduledTaskTrigger -AtLogon -User $env:USERNAME
-    $taskPrincipal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    # Domain-qualify the identity: bare $env:USERNAME is ambiguous on
+    # multi-domain machines and can fail principal creation.
+    $userId = if ($env:USERDOMAIN) { "$env:USERDOMAIN\$env:USERNAME" } else { $env:USERNAME }
+    $trigger = New-ScheduledTaskTrigger -AtLogon -User $userId
+    $taskPrincipal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Highest
+    # ExecutionTimeLimit 0 = no limit: the tray runs for the whole session.
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
         -Principal $taskPrincipal -Settings $settings -Force | Out-Null
     Write-Host "Installed '$TaskName': starts elevated at logon from $ExePath"
