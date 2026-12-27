@@ -260,7 +260,8 @@ mod tests {
             .collect()
     }
 
-    // Sample UEFI variable captures, used only by these parser tests.
+    // Synthetic UEFI variable samples, used only by these parser tests.
+    // Partition GUIDs are deliberately fake (1111.../aaaa...).
     // Runtime code never reads them: it always queries the live firmware
     // variables. Value bytes only (4-byte efivars attributes stripped).
     fn fixture(name: &str) -> Vec<u8> {
@@ -282,7 +283,7 @@ mod tests {
         assert_eq!(e.path.as_deref(), Some(r"\EFI\fedora\shimx64.efi"));
         assert_eq!(
             e.partition_guid.as_deref(),
-            Some("c7cf8682-b2b4-425d-9017-00616c5a511c")
+            Some("11111111-2222-3333-4444-555555555555")
         );
         assert!(e.active);
     }
@@ -298,17 +299,17 @@ mod tests {
         );
         assert_eq!(
             w2.partition_guid.as_deref(),
-            Some("5db2cb9c-2a74-474c-95b7-1f2a0ac48027")
+            Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
         );
         assert_eq!(
             w4.partition_guid.as_deref(),
-            Some("c7cf8682-b2b4-425d-9017-00616c5a511c")
+            Some("11111111-2222-3333-4444-555555555555")
         );
         assert_eq!(
             disambiguate(&[w2.clone(), w4]),
             vec![
-                "Windows Boot Manager (5db2cb9c)".to_string(),
-                "Windows Boot Manager (c7cf8682)".to_string()
+                "Windows Boot Manager (aaaaaaaa)".to_string(),
+                "Windows Boot Manager (11111111)".to_string()
             ]
         );
         assert_eq!(disambiguate(&[w2]), vec!["Windows Boot Manager".to_string()]);
