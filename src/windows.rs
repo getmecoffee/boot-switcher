@@ -61,6 +61,7 @@ extern "system" {
         lp_guid: *const c_wchar,
         p_value: *const c_uchar,
         n_size: DWORD,
+        dw_attributes: DWORD,
     ) -> BOOL;
     fn GetLastError() -> DWORD;
     fn GetCurrentProcess() -> HANDLE;
@@ -170,6 +171,13 @@ fn set_var(name: &str, value: &[u8]) -> Result<(), String> {
             guid_w.as_ptr(),
             value.as_ptr(),
             value.len() as DWORD,
+            // EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS
+            // | EFI_VARIABLE_RUNTIME_ACCESS. Without NV the variable is
+            // volatile and is lost at shutdown, so BootNext never takes
+            // effect and the firmware falls back to BootOrder. (This
+            // parameter was previously missing from the FFI declaration,
+            // so the kernel read garbage attributes off the stack.)
+            0x7,
         )
     };
     if ok != 0 {
